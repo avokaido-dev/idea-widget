@@ -28,6 +28,7 @@
 import { launcherFont, matchTheme, systemTheme, themeOption, withSystem } from "./theme.js";
 import { copyPage, scrubText } from "./copy.js";
 import { createPageHands, flutterState, isPlainPath, pageBusy, settleFor, squash } from "./page.js";
+import { createProblemLog } from "./watch.js";
 import { INTRO_CSS, introLang, introSeen, markIntroSeen, runIntro } from "./intro.js";
 
 /** Corners the launcher and the dock may sit in. */
@@ -143,6 +144,12 @@ export const DEFAULT_ORIGIN = "https://app-avokaido-eu.web.app";
  *        `run` returns (a promise of) `{ ok, message }`, or nothing for done.
  *        Replace the list as the screen changes with `setActions()`. Only the
  *        description is sent to the chat, never `run` — see `readActions`.
+ * @param {boolean} [options.debug=true]
+ *        Whether the box may keep a problem log while somebody tests a flow
+ *        with it: script errors, `console.error`, failed requests (method,
+ *        address without its query, status), clicks after which nothing
+ *        happened, and fields somebody got stuck in. Only while a test runs,
+ *        and never with `pageAgent: false`. See `src/watch.js`.
  * @param {boolean} [options.pageAgent=true]
  *        Whether the box may read this page and do steps on it for the person
  *        who asks — point at something, click, type, pick, scroll, go to a
@@ -1229,6 +1236,10 @@ export function createIdeaWidget(options) {
   var pageAgent = opts.pageAgent !== false;
   /** The page's reader and hands, made on the first read. */
   var hands = null;
+  /** Whether the box may keep a problem log during a test (`src/watch.js`). */
+  var debug = pageAgent && opts.debug !== false;
+  /** The problem log, made when the first test starts. */
+  var problemLog = null;
   /** A step that sent this page somewhere: told to the chat on the next open. */
   var resumedStep = null;
   /**
@@ -3850,6 +3861,56 @@ export function createIdeaWidget(options) {
   }
 
   /**
+   * A TEST OF A FLOW STARTS OR ENDS — `avokaido:watch { on }` from the chat,
+   * answered with `avokaido:watching { on }`, or `{ on: false, error: "off" }`
+   * on a page that does not allow it (`debug: false`, `pageAgent: false`).
+   *
+   * While it runs, the problem log (`src/watch.js`) notes what went wrong on
+   * this page, and whatever it noted since the last answer rides along on the
+   * next `avokaido:page`, `avokaido:stepped` or `avokaido:problems` as
+   * `problems: { entries, dropped }` — each entry handed over once. Ending the
+   * test, closing for good or a new page drops the log and puts everything
+   * it listened to back.
+   */
+  function watchFor(data) {
+    var want = !!(data && data.on === true);
+    if (want && !debug) {
+      postToFrame({ type: "avokaido:watching", on: false, error: "off" });
+      return;
+    }
+    if (want) {
+      if (!problemLog) {
+        problemLog = createProblemLog({ window: window, document: document, host: host, origin: origin });
+        teardown.push(function () {
+          problemLog.stop();
+        });
+      }
+      problemLog.start();
+    } else if (problemLog) {
+      problemLog.stop();
+    }
+    postToFrame({ type: "avokaido:watching", on: !!(problemLog && problemLog.active()) });
+  }
+
+  /**
+   * What the log noted since the chat last heard — `avokaido:problems { id }`,
+   * answered with `{ id, problems }`: for a test somebody walks themselves,
+   * where no step brings it along. `problems` is absent when there is nothing
+   * new, or no test.
+   */
+  function problemsFor(data) {
+    var id = data && (typeof data.id === "number" || typeof data.id === "string") ? data.id : 0;
+    postToFrame(withProblems({ type: "avokaido:problems", id: id }));
+  }
+
+  /** [message] with what the problem log noted since it last went out. */
+  function withProblems(message) {
+    var noted = problemLog ? problemLog.take() : null;
+    if (noted) message.problems = noted;
+    return message;
+  }
+
+  /**
    * THE BOX READS THIS PAGE — `avokaido:read { id }` from the chat, answered
    * with `avokaido:page { id, page }` or `{ id, error }` ("off", "failed").
    * `page` is `{ text, path, title, refs }`: the outline `src/page.js`
@@ -3897,7 +3958,7 @@ export function createIdeaWidget(options) {
     }
     readSoon().then(
       function (page) {
-        postToFrame({ type: "avokaido:page", id: id, page: page });
+        postToFrame(withProblems({ type: "avokaido:page", id: id, page: page }));
       },
       function () {
         postToFrame({ type: "avokaido:page", id: id, error: "failed" });
@@ -3935,17 +3996,17 @@ export function createIdeaWidget(options) {
       if (result.confirm) message.confirm = result.confirm;
       if (result.data != null) message.data = result.data;
       if (!withPage) {
-        postToFrame(message);
+        postToFrame(withProblems(message));
         return;
       }
       readSoon().then(
         function (page) {
           message.page = page;
-          postToFrame(message);
+          postToFrame(withProblems(message));
         },
         // The step's answer still goes; the chat reads again if it needs.
         function () {
-          postToFrame(message);
+          postToFrame(withProblems(message));
         },
       );
     };
@@ -4357,6 +4418,10 @@ export function createIdeaWidget(options) {
       readFor(event.data);
     } else if (type === "avokaido:step") {
       stepFor(event.data);
+    } else if (type === "avokaido:watch") {
+      watchFor(event.data);
+    } else if (type === "avokaido:problems") {
+      problemsFor(event.data);
     } else if (type === "avokaido:unpoint") {
       unpoint();
     } else if (type === "avokaido:tuck") {

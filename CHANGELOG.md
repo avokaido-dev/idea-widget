@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.28.0
+
+**A problem log while somebody tests a flow.** The box can test a flow with
+somebody from the team — walk it, or watch them walk it — and say where it got
+in the way. Much of what gets in the way never shows on the screen it reads,
+so while a test runs (`avokaido:watch { on: true }` from the chat) the widget
+keeps a short log: script errors and uncaught promises (message, path and
+line, never the stack), `console.error` text, requests answered 4xx/5xx or
+never answered (method, address without its query, status — never a body),
+pictures and scripts that did not load, clicks on a control after which
+nothing happened for 1.5 s (`dead_click`), and fields somebody sat in for 30 s
+without typing or that the page refused twice (`stall`).
+
+- What it noted since the chat last heard rides on the next `avokaido:page`,
+  `avokaido:stepped`, or `avokaido:problems` (asked for with
+  `avokaido:problems { id }`) as `problems: { entries, dropped }`.
+- Scrubbed as a reading is, each text cut to 200 characters, at most 50
+  entries, a repeat counted once; the widget's own requests and lines left out.
+- Nothing is listened to or wrapped before a test starts, and `fetch`,
+  `XMLHttpRequest`, `console.error` and every listener are put back when it
+  ends — `avokaido:watch { on: false }`, 30 minutes, or `destroy()`.
+- A click followed by another within 400 ms is not judged at all: what the
+  page did next could answer either one.
+- `debug: false` (`data-debug="off"`) never keeps one; neither does
+  `pageAgent: false`. An older chat never sends `avokaido:watch`, so nothing
+  changes for it.
+
 ## 1.27.0
 
 **"See it now" shows the new build.** When something built from the box went
