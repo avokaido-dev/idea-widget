@@ -154,6 +154,13 @@ if (script) {
       pageAgent: ROUTE_OFF.indexOf(
         String(script.getAttribute("data-page-agent") || "").toLowerCase(),
       ) < 0,
+      // And for the problem log the box keeps while somebody tests a flow
+      // with it (see src/watch.js):
+      //
+      //   <script … data-debug="off">
+      debug: ROUTE_OFF.indexOf(
+        String(script.getAttribute("data-debug") || "").toLowerCase(),
+      ) < 0,
     });
 
     // The other way in, for a page that already has its own button. Its

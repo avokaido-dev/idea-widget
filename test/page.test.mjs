@@ -715,7 +715,7 @@ describe("a page still loading (AVO-1222)", () => {
     assert.match(core, /var loading = waited < BUSY_WAIT_MS && pageBusy\(document, host\);/);
     // A step's answer and a reading the chat asks for both read through it.
     assert.match(core, /readSoon\(\)\.then\(\n\s+function \(page\) \{\n\s+message\.page = page;/);
-    assert.match(core, /readSoon\(\)\.then\(\n\s+function \(page\) \{\n\s+postToFrame\(\{ type: "avokaido:page"/);
+    assert.match(core, /readSoon\(\)\.then\(\n\s+function \(page\) \{\n\s+postToFrame\(withProblems\(\{ type: "avokaido:page"/);
   });
 });
 

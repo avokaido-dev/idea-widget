@@ -131,6 +131,15 @@ export interface IdeaWidgetOptions {
    */
   pageAgent?: boolean;
   /**
+   * Whether the box may keep a problem log while somebody tests a flow with
+   * it: script errors, `console.error`, failed requests (method, address
+   * without its query, and status — never a body), clicks after which nothing
+   * happened, and fields somebody got stuck in. Nothing is listened to until
+   * a test starts, and everything is put back when it ends. Never with
+   * `pageAgent: false`. On the script tag: `data-debug="off"`.
+   */
+  debug?: boolean;
+  /**
    * Who is looking at your page. Only needed for a link whose admin chose who
    * sees the button (signed-in visitors, certain addresses, certain traits);
    * a link open to everybody ignores it.

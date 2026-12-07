@@ -445,6 +445,7 @@ Script tag attributes, and the equivalent options:
 | `data-route` | `route` | on | Send the page's path and hash, so a suggestion says which screen it is about. The query string is never sent either way. `data-route="off"` for an app whose paths name things that must not leave it; see [What it sends](#what-it-sends). |
 | `data-page-copy` | `pageCopy` | on | Let the chat take a copy of the page when somebody asks to see their suggestion on it before sending, for a before-and-after. Only on that answer. `data-page-copy="off"` for a page whose content must not leave it; see [What it sends](#what-it-sends). |
 | `data-page-agent` | `pageAgent` | on | Let the box read this page and do steps on it for the person who asks — point, click, type, pick, scroll, go to a page here. `data-page-agent="off"` for a page it must not read at all; see [Helping people on the page](#helping-people-on-the-page). |
+| `data-debug` | `debug` | on | Let the box keep a problem log while somebody tests a flow with it: script errors, `console.error`, failed requests, clicks that did nothing, fields somebody got stuck in. Only during a test, never with `data-page-agent="off"`. `data-debug="off"` to never keep one; see [Testing a flow](#testing-a-flow). |
 | — | `actions` | none | What the box may do in your app when somebody asks and confirms: your own functions, so code only — `widget.setActions()`, or `window.avokaido.actions` with the script tag. See [Letting the box run things in your app](#letting-the-box-run-things-in-your-app). |
 | `data-user-id` · `data-user-email` · `data-user-traits` | `user` | none | Who is looking, for a link limited to certain visitors; traits are JSON. Watched for changes. See [Choosing who sees it](#choosing-who-sees-it). |
 | `data-origin` | `origin` | the script's own origin | Where the interview lives. The script-tag build defaults to the origin it was served from, so an embed served from a preview channel frames the preview. **Set this explicitly if you serve the file from a third-party CDN** (jsDelivr, unpkg) or self-host it — otherwise the widget frames the CDN. |
@@ -735,6 +736,33 @@ That click is the box's, never the page's: nothing in your app sees it. The
 box is told what they clicked, with its row (and the table's column names),
 card or form, under the same rules as a reading. Escape cancels.
 
+### Testing a flow
+
+The box can test a flow with somebody from your team: walk it for them, or
+watch them walk it, and say where it got in the way. Half of what gets in the
+way is not on the screen: a script that threw, a request your server refused,
+a button that did nothing. So while a test runs, and only then, the widget
+keeps a short **problem log**:
+
+| Kind | What it is | What is kept |
+|---|---|---|
+| `error` | A script error, or a promise nobody caught | The message, and the file's path and line. Never the stack. |
+| `console` | A `console.error` your app wrote | The text. |
+| `request` | A request answered 4xx or 5xx, or never answered; a picture or script that did not load | The method, the address without its query or hash, and the status. Never a header, a body or an answer. |
+| `dead_click` | A click on a button, link, tab, checkbox… after which nothing happened for 1.5 s: no change on the page, no request, no new address | The control, as the page outline names it — and whether it was disabled. |
+| `stall` | 30 s in a field without typing, or a field your page refused twice | The field, by its label. |
+
+Every text has emails and phone numbers replaced, as in a reading, and is cut
+to 200 characters; inside `data-avokaido-private` a control is named by its
+role alone; no field's value is ever read. The log keeps at most 50 entries,
+counts a repeat once, and leaves out the widget's own requests and lines.
+
+Nothing is listened to or wrapped until the chat starts a test; `fetch`,
+`XMLHttpRequest`, `console.error` and every listener are put back the moment
+it ends, after 30 minutes if the chat never says, or on `destroy()`. A
+wrapper your app put on after the test started is left in place.
+`data-debug="off"` (`debug: false`) and the box never keeps a log at all.
+
 ### Letting the box look things up
 
 "Why does this say *Not connected yet*?" is answered best from the record
@@ -971,6 +999,13 @@ to a link limited to certain visitors: as the `Authorization` header of that
 one check, verified and dropped like the rest. Never a cookie
 (`credentials: "omit"`), never in a URL.
 
+**The problem log — only while somebody tests a flow with the box**, to the
+chat in the box: script errors and `console.error` text, failed requests as
+method, address without its query, and status, and the controls and fields a
+person got stuck on. Scrubbed and cut as described in
+[Testing a flow](#testing-a-flow), handed to the chat once and dropped by the
+widget when the test ends. Off with `data-debug="off"`.
+
 **What your app lets the box do — only the actions you registered**, to the
 chat in the box on every open: each one's `id`, `name`, `about` and `params`,
 as you wrote them. Never `run`, and nothing read off your page. When the
@@ -1046,6 +1081,8 @@ From the chat to the widget:
 | `avokaido:action` | `id`, `actionId`, `args` | The person pressed **Do it** on an action the app registered. `args` is `{ name: value }`. The widget calls that action's `run` with the declared params only, and answers `avokaido:acted`. |
 | `avokaido:read` | `id` | The box reads the page: answers `avokaido:page`. |
 | `avokaido:step` | `id`, `stepId?`, `tool`, `ref?`, `args`, `allowed?` | One step on the page (`point`, `click`, `type`, `select`, `scroll`, `navigate`, `action`, `look_up`). Checked and done by `src/page.js`, then answered with `avokaido:stepped`. `allowed: true` is the person's yes to a step that waited for one. |
+| `avokaido:watch` | `on` | A test of a flow starts (`true`) or ends: the problem log (`src/watch.js`) starts listening, or stops, puts everything back and drops what it held. Answered with `avokaido:watching`. |
+| `avokaido:problems` | `id` | What the log noted since the chat last heard, for a test the person walks themselves: answered with `avokaido:problems`. |
 | `avokaido:unpoint` | — | Takes away the ring and note a `point` step drew. |
 | `avokaido:tuck` | `on` | The box is working on the page: shrink to a strip, show the "helping · Stop" pill, and move off what each step touches; `on: false` puts the box back as it was. |
 | `avokaido:pick` | `id` | Point and ask: the next click on the page is taken, not passed on, and answered with `avokaido:picked`. |
@@ -1059,9 +1096,12 @@ From the widget to the chat:
 |---|---|---|
 | `avokaido:open` | `route?`, `at?`, `openMs?`, `actions?`, `pageAgent`, `resumed?` | Every open (and again once the chat has painted). `actions` is what the app registered, as `[{ id, name, about, params: [{ name, about, required }] }]` — never `run` — and absent when there are none. `pageAgent` is whether the box may read and act on this page (absent from an older widget: no). `facts` is what the app lets the box look up, in the same shape as `actions`. `resumed: { id }` is the step that sent the page here (its `stepId`, else its `id`), once, on the page it landed on. |
 | `avokaido:page` | `id`, `page` or `error` | The answer to `avokaido:read`: `page` is `{ text, path, title, refs }`, `error` is `"off"` or `"failed"`. |
+| `avokaido:watching` | `on`, `error?` | The answer to `avokaido:watch`: whether a log is kept now. `error: "off"` with `debug: false` or `pageAgent: false`. |
+| `avokaido:problems` | `id`, `problems?` | The answer to `avokaido:problems`. |
 | `avokaido:stop` | — | **Stop** pressed on the page's pill: the chat stops and untucks the box. |
 | `avokaido:picked` | `id`, `label` and `context`, or `cancelled` / `error` | What the person clicked: a label for the chip, and the outline of its row, card or form (up to 2,000 characters). `error` is `"private"` or `"off"`. |
 | `avokaido:stepped` | `id`, `ok`, `message`, `label`, `confirm?`, `page?`, `data?` | The answer to every `avokaido:step`. `confirm` says why it waits for the person's yes (nothing was done); `page` is the page read again after a step that was done, or that waits. `message` is `"off"` with `pageAgent: false`. |
+| — | `problems?` on `avokaido:page`, `avokaido:stepped` and `avokaido:problems` | While a test runs: `{ entries: [{ kind, text, count, at, path }], dropped }`, what the log noted since it last went out — each entry once. `kind` is `error`, `console`, `request`, `dead_click` or `stall`; `at` is ms since the test began; `path` the page it happened on. Absent when there is nothing new. |
 | `avokaido:closed` | — | Put away and kept. |
 | `avokaido:visitor` | `token` | On open, when the host app gave `getIdToken`. |
 | `avokaido:navigated` | `id` | Right after an `avokaido:navigate` it took: the chat then does not move the page itself. |
