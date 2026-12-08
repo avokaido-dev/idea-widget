@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.29.0
+
+**Other pages of the site, copied for the design canvas.** The box's design
+canvas (AVO-1371) shows a test copy of the page you are on. A link to another
+page of the same site now opens a test copy of that page too:
+
+- The copy keeps where such a link goes, as a path from the site's root
+  (`/about`) and nothing after it: never a query, where `?token=` lives. A
+  link off the site, or within the page, is left as it is.
+- `avokaido:copy` from the chat may name a page, `{ id, path }`. The widget
+  opens it out of sight in a frame the size of the window, waits for it to
+  draw itself (fonts in, nothing changing for 0.4 s, at most 6 s), copies it
+  the way it copies this page, and takes the frame away (`copyOtherPage`).
+  Errors are as before, plus `path` (not a page of this site) and `timeout`
+  (20 s).
+- The widget inside that frame stays asleep (`data-avokaido-copy`): no
+  launcher, no conversation, nothing sent.
+
+## 1.28.1
+
+**The page copy keeps a site's photos.** A picture over 200 KB is drawn again
+before it goes into the copy (`copyPage`):
+
+- at twice the size it is shown on the page, 480–1600 px on its longest side;
+- as WebP, or JPEG where the browser writes no WebP (Safari). A see-through
+  PNG stays PNG.
+
+Until now, every picture over 1.5 MB was left out, and some sites' photos are
+all that heavy: 1200 × 896 PNGs of 1.6–2.0 MB showed as blank boxes (AVO-1371).
+
+- SVG, GIF, fonts, a picture the browser cannot draw, and one that would not
+  come out lighter all stay as they are.
+- A cross-site picture the browser refuses from its own cache is fetched once
+  more from the network. This happens when the page showed it before its site
+  allowed reading it.
+
 ## 1.28.0
 
 **A problem log while somebody tests a flow.** The box can test a flow with
