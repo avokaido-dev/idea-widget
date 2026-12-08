@@ -1,5 +1,5 @@
 /**
- * Avokaido idea widget 1.28.0 — one script tag on your page.
+ * Avokaido idea widget 1.28.1 — one script tag on your page.
  *
  *   <script src="https://app-avokaido-eu.web.app/widget/v1.js"
  *           data-key="avk_YOUR_KEY" defer></script>
@@ -1096,6 +1096,19 @@ var COPY_MAX_CHARS = 7500000;
 var IMAGE_MAX_BYTES = 1500000;
 var IMAGES_MAX = 120;
 
+/**
+ * A picture heavier than this is drawn again before it goes in: no bigger
+ * than twice the size it is shown at (and never past [SHRINK_MAX_SIDE] on its
+ * longest side), as a lighter kind of file. A site's own photos are often
+ * far heavier than what is on screen — a 1200 × 896 PNG of 1.8 MB in a card
+ * 400 pixels wide — and would otherwise be left out of the copy, or push it
+ * past [COPY_MAX_CHARS] so that every picture goes.
+ */
+var SHRINK_OVER_BYTES = 200000;
+var SHRINK_MAX_SIDE = 1600;
+var SHRINK_MIN_SIDE = 480;
+var SHRINK_QUALITY = 0.82;
+
 /** A transparent pixel, for a picture that cannot come along. */
 var BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
@@ -1150,16 +1163,99 @@ function dataUrl(blob) {
   });
 }
 
+/** A canvas as a `Blob` of [type], or null where the browser cannot. */
+function canvasBlob(canvas, type, quality) {
+  return new Promise(function (resolve) {
+    try {
+      canvas.toBlob(function (blob) {
+        resolve(blob);
+      }, type, quality);
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Whether a drawn picture has parts you can see through: read from a small
+ * copy of it, where any such part still shows as less than full cover.
+ */
+function seeThrough(canvas) {
+  try {
+    var small = document.createElement("canvas");
+    small.width = 48;
+    small.height = 48;
+    var ctx = small.getContext("2d");
+    ctx.drawImage(canvas, 0, 0, 48, 48);
+    var px = ctx.getImageData(0, 0, 48, 48).data;
+    for (var i = 3; i < px.length; i += 4) if (px[i] < 250) return true;
+    return false;
+  } catch (e) {
+    return true;
+  }
+}
+
+/**
+ * A picture as a lighter file (see [SHRINK_OVER_BYTES]): drawn again with
+ * its longest side at most [side] pixels, as WebP where the browser writes
+ * it, else JPEG — or PNG for one with see-through parts, which JPEG would
+ * fill with black. A picture already light, a drawing (SVG), a GIF that may
+ * move, anything that is not a picture (a font), one this browser cannot
+ * draw, and one that would not come out lighter all stay as they are.
+ */
+function lighter(blob, side) {
+  var type = String(blob.type || "").toLowerCase();
+  if (blob.size <= SHRINK_OVER_BYTES) return Promise.resolve(blob);
+  if (/svg|gif/.test(type) || (type && type.indexOf("image/") !== 0)) return Promise.resolve(blob);
+  if (typeof createImageBitmap !== "function") return Promise.resolve(blob);
+  return createImageBitmap(blob)
+    .then(function (bitmap) {
+      var longest = Math.max(bitmap.width, bitmap.height);
+      var k = longest > side ? side / longest : 1;
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * k));
+      canvas.height = Math.max(1, Math.round(bitmap.height * k));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      if (bitmap.close) bitmap.close();
+      return canvasBlob(canvas, "image/webp", SHRINK_QUALITY).then(function (out) {
+        if (out && out.type === "image/webp") return out;
+        // Safari writes no WebP: it hands back a PNG instead.
+        if (/png|webp|avif/.test(type) && seeThrough(canvas)) return canvasBlob(canvas, "image/png");
+        return canvasBlob(canvas, "image/jpeg", SHRINK_QUALITY);
+      });
+    })
+    .then(function (out) {
+      return out && out.size < blob.size ? out : blob;
+    })
+    .catch(function () {
+      return blob;
+    });
+}
+
 /**
  * A URL's bytes as a data: URL, or null: from this page's own site as it
- * is, from anywhere else only if that site allows reading it.
+ * is, from anywhere else only if that site allows reading it. A picture
+ * heavier than it needs to be comes as a lighter one ([lighter]), with its
+ * longest side at most [side] pixels.
+ *
+ * ONCE MORE FROM THE NETWORK. A picture this page showed before its site
+ * allowed reading it can sit in the browser's cache without that permission,
+ * and the browser then refuses it from there; a second try skips the cache.
  */
-function inline(url, cache) {
+function inline(url, cache, side) {
   if (cache[url] !== undefined) return cache[url];
   var sameSite = url.indexOf(location.origin + "/") === 0;
-  cache[url] = fetch(url, sameSite ? {} : { mode: "cors", credentials: "omit" })
+  var cross = { mode: "cors", credentials: "omit" };
+  cache[url] = fetch(url, sameSite ? {} : cross)
+    .catch(function (e) {
+      if (sameSite) throw e;
+      return fetch(url, { mode: "cors", credentials: "omit", cache: "reload" });
+    })
     .then(function (r) {
       return r.ok ? r.blob() : null;
+    })
+    .then(function (blob) {
+      return blob ? lighter(blob, side || SHRINK_MAX_SIDE) : null;
     })
     .then(function (blob) {
       return blob && blob.size <= IMAGE_MAX_BYTES ? dataUrl(blob) : null;
@@ -1168,6 +1264,22 @@ function inline(url, cache) {
       return null;
     });
   return cache[url];
+}
+
+/**
+ * The longest side a picture needs in the copy: twice what it is shown at
+ * on this page — the copy is also seen at a second, larger size — between
+ * [SHRINK_MIN_SIDE] and [SHRINK_MAX_SIDE]. A picture filling its box
+ * (`object-fit: cover`) is shown larger than the box on one side, so it is
+ * measured by the scale it is drawn at, not by the box.
+ */
+function sideFor(img) {
+  var box = img.getBoundingClientRect();
+  var w = img.naturalWidth;
+  var h = img.naturalHeight;
+  if (!w || !h || !box.width || !box.height) return SHRINK_MAX_SIDE;
+  var shown = Math.max(w, h) * Math.max(box.width / w, box.height / h) * 2;
+  return Math.round(Math.min(SHRINK_MAX_SIDE, Math.max(SHRINK_MIN_SIDE, shown)));
 }
 
 /** Every stylesheet this page can read, inlined in order, urls absolute. */
@@ -1269,7 +1381,7 @@ function pictures(live, copy, cache) {
         return;
       }
       waits.push(
-        inline(src, cache).then(function (url) {
+        inline(src, cache, sideFor(l)).then(function (url) {
           c.setAttribute("src", url || BLANK);
         }),
       );

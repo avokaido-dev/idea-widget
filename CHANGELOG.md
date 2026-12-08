@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.28.1
+
+**The page copy keeps a site's photos.** A picture over 200 KB is drawn again
+before it goes into the copy (`copyPage`):
+
+- at twice the size it is shown on the page, 480–1600 px on its longest side;
+- as WebP, or JPEG where the browser writes no WebP (Safari). A see-through
+  PNG stays PNG.
+
+Until now, every picture over 1.5 MB was left out, and some sites' photos are
+all that heavy: 1200 × 896 PNGs of 1.6–2.0 MB showed as blank boxes (AVO-1371).
+
+- SVG, GIF, fonts, a picture the browser cannot draw, and one that would not
+  come out lighter all stay as they are.
+- A cross-site picture the browser refuses from its own cache is fetched once
+  more from the network. This happens when the page showed it before its site
+  allowed reading it.
+
 ## 1.28.0
 
 **A problem log while somebody tests a flow.** The box can test a flow with
