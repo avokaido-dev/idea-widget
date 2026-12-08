@@ -6,6 +6,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
+  copyOtherPage,
   cssUrlsAbsolute,
   cssUrlsIn,
   lighter,
@@ -89,5 +90,13 @@ describe("sideFor", () => {
   it("is the largest side for a picture not loaded or not shown", () => {
     assert.equal(sideFor(img(370, 277, 0, 0)), SHRINK_MAX_SIDE);
     assert.equal(sideFor(img(0, 0, 1200, 896)), SHRINK_MAX_SIDE);
+  });
+});
+
+describe("copyOtherPage", () => {
+  it("copies only a page of this site, named by a path from its root (AVO-1371)", async () => {
+    for (const path of ["https://x.test/a", "//x.test/a", "/\\x.test", "about", "", "/" + "a".repeat(400), 7]) {
+      await assert.rejects(copyOtherPage(path), /^Error: path$/, String(path));
+    }
   });
 });

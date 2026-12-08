@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.29.0
+
+**Other pages of the site, copied for the design canvas.** The box's design
+canvas (AVO-1371) shows a test copy of the page you are on. A link to another
+page of the same site now opens a test copy of that page too:
+
+- The copy keeps where such a link goes, as a path from the site's root
+  (`/about`) and nothing after it: never a query, where `?token=` lives. A
+  link off the site, or within the page, is left as it is.
+- `avokaido:copy` from the chat may name a page, `{ id, path }`. The widget
+  opens it out of sight in a frame the size of the window, waits for it to
+  draw itself (fonts in, nothing changing for 0.4 s, at most 6 s), copies it
+  the way it copies this page, and takes the frame away (`copyOtherPage`).
+  Errors are as before, plus `path` (not a page of this site) and `timeout`
+  (20 s).
+- The widget inside that frame stays asleep (`data-avokaido-copy`): no
+  launcher, no conversation, nothing sent.
+
 ## 1.28.1
 
 **The page copy keeps a site's photos.** A picture over 200 KB is drawn again

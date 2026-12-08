@@ -26,7 +26,7 @@
  */
 
 import { launcherFont, matchTheme, systemTheme, themeOption, withSystem } from "./theme.js";
-import { copyPage, scrubText } from "./copy.js";
+import { copyOtherPage, copyPage, scrubText } from "./copy.js";
 import { createPageHands, flutterState, isPlainPath, pageBusy, settleFor, squash } from "./page.js";
 import { createProblemLog } from "./watch.js";
 import { INTRO_CSS, introLang, introSeen, markIntroSeen, runIntro } from "./intro.js";
@@ -4473,7 +4473,7 @@ export function createIdeaWidget(options) {
     } else if (type === "avokaido:level") {
       setLevel(event.data);
     } else if (type === "avokaido:copy") {
-      answerCopy(event.data.id);
+      answerCopy(event.data.id, event.data.path);
     }
   }
 
@@ -4482,17 +4482,23 @@ export function createIdeaWidget(options) {
    * chat, `{ id }`, answered with `{ type: "avokaido:copy", id, copy }` or
    * `{ …, error }` ("off", "too_big", "failed").
    *
+   * OR OF ANOTHER PAGE OF THIS SITE, `{ id, path }`: a link tried on the
+   * design canvas (AVO-1371), copied in a frame out of sight
+   * ([copyOtherPage]). Errors as above, and "path" (not a page of this
+   * site) or "timeout".
+   *
    * ASKED FOR, NEVER OFFERED: the chat asks only once somebody has said they
    * want to see their change on the page, and this page answers only the
    * frame it opened (`onMessage` checks both). Taken now rather than at open,
    * so it is the page as it is when they ask — the screen they talked about.
    */
-  function answerCopy(id) {
+  function answerCopy(id, path) {
     if (opts.pageCopy === false) {
       postToFrame({ type: "avokaido:copy", id: id, error: "off" });
       return;
     }
-    copyPage().then(
+    var taking = typeof path === "string" && path !== "" ? copyOtherPage(path) : copyPage();
+    taking.then(
       function (copy) {
         postToFrame({ type: "avokaido:copy", id: id, copy: copy });
       },
@@ -4500,7 +4506,7 @@ export function createIdeaWidget(options) {
         postToFrame({
           type: "avokaido:copy",
           id: id,
-          error: e && e.message === "too_big" ? "too_big" : "failed",
+          error: e && /^(too_big|path|timeout)$/.test(e.message) ? e.message : "failed",
         });
       },
     );
