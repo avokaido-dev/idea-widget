@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Remembering who suggested what.** `identify()` and `options.user` take a
+`token` (or a `getToken` function): a short HS256 JWT the app's own server
+signs with the link's identity secret. The widget hands it to the chat on
+every open, and again when `identify()` changes who is signed in, as
+`avokaido:identity { identityToken }` (null when nobody is). Never decoded
+here, never put in an attribute; only an own property of the object counts,
+as for `getIdToken`. See "Remembering who suggested what" in the README.
+
 ## 1.28.0
 
 **A problem log while somebody tests a flow.** The box can test a flow with

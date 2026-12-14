@@ -122,7 +122,7 @@ export const DEFAULT_ORIGIN = "https://app-avokaido-eu.web.app";
  *        and phone numbers replaced — see `src/copy.js`. Pass `false` for a
  *        page that shows what must not leave it; the chat then draws the
  *        change from your code instead, or not at all.
- * @param {{id?: string|number, email?: string, traits?: Object, getIdToken?: Function}} [options.user]
+ * @param {{id?: string|number, email?: string, traits?: Object, getIdToken?: Function, token?: string, getToken?: Function}} [options.user]
  *        Who is looking at your page, for a link whose admin chose who sees the
  *        button. Only needed then; call `identify()` later if you learn it
  *        after boot. Sent to Avokaido to be compared and dropped, never stored.
@@ -131,6 +131,12 @@ export const DEFAULT_ORIGIN = "https://app-avokaido-eu.web.app";
  *        a function returning (a promise of) the signed-in user's ID token.
  *        The audience check then sends the token instead of a description,
  *        and Avokaido reads who is looking from it — see `readUser`.
+ *
+ *        `token` or `getToken`, for an app that signs its own users in: a
+ *        short HS256 JWT your server signs with the link's identity secret
+ *        (Feature ideas → the link → Identify signed-in users), or a function
+ *        returning (a promise of) a fresh one. The chat then remembers that
+ *        person's suggestions on any device — see `identityTokenOf`.
  *
  *        For a link shown to a percentage of visitors, the visitor is put in
  *        a bucket by their `id`, else their `email`, else an anonymous id
@@ -505,16 +511,48 @@ var MAX_ID_TOKEN = 8192;
 export function readUser(value) {
   if (!value || typeof value !== "object") return null;
   var user = { id: value.id, email: value.email, traits: value.traits };
-  if (
-    Object.prototype.hasOwnProperty.call(value, "getIdToken") &&
-    typeof value.getIdToken === "function"
-  ) {
+  var own = function (name) {
+    return Object.prototype.hasOwnProperty.call(value, name);
+  };
+  if (own("getIdToken") && typeof value.getIdToken === "function") {
     var fn = value.getIdToken;
     user.getIdToken = function () {
       return fn.call(value);
     };
   }
+  // THE APP'S OWN SIGNED WORD FOR WHO THIS IS (see `identityTokenOf`): a
+  // token string, or a function that fetches a fresh one. Own properties
+  // only, for the reason above.
+  if (own("getToken") && typeof value.getToken === "function") {
+    var get = value.getToken;
+    user.getToken = function () {
+      return get.call(value);
+    };
+  } else if (own("token") && typeof value.token === "string") {
+    var token = value.token;
+    user.getToken = function () {
+      return token;
+    };
+  }
   return user;
+}
+
+/**
+ * The visitor token the app signed for whoever is signed in, within [ms], or
+ * null. EXPORTED FOR ITS TESTS AND FOR NOTHING ELSE.
+ *
+ * NOT THE SAME THING AS `getIdToken`. That one is an Avokaido sign-in, for
+ * an app whose users sign in through Avokaido, and is used to decide who
+ * sees the button. THIS one is signed by the app's own server with the
+ * link's identity secret — a short JWT saying "this is my user 42" — and is
+ * handed to the chat so it can remember that person's suggestions on any
+ * device. Never decoded here or in the chat; only Avokaido's server reads it.
+ *
+ * LIKE `getIdToken`, KEPT AS A FUNCTION AND NEVER WRITTEN DOWN, and there is
+ * no `data-` attribute for it: every script on the page can read one.
+ */
+export function identityTokenOf(user, ms) {
+  return idTokenWithin(user && user.getToken, ms);
 }
 
 /**
@@ -2682,6 +2720,7 @@ export function createIdeaWidget(options) {
       resumedStep = null;
     }
     postToFrame(message);
+    tellIdentity();
     if (user && typeof user.getIdToken === "function") {
       idTokenWithin(user.getIdToken, ID_TOKEN_WAIT_MS)
         .then(function (token) {
@@ -2689,6 +2728,22 @@ export function createIdeaWidget(options) {
         })
         .catch(function () {});
     }
+  }
+
+  /**
+   * The app's visitor token, to the chat — on every open, so a token that
+   * expired since the last one is asked for afresh, and when `identify()`
+   * changes who is signed in while the box is open. `null` when nobody is:
+   * the chat then forgets the last one.
+   */
+  function tellIdentity() {
+    var asked = user;
+    identityTokenOf(asked, ID_TOKEN_WAIT_MS)
+      .then(function (token) {
+        if (asked !== user || !shown) return;
+        postToFrame({ type: "avokaido:identity", identityToken: token || null });
+      })
+      .catch(function () {});
   }
 
   function postToFrame(message) {
@@ -4941,6 +4996,7 @@ export function createIdeaWidget(options) {
     identify: function (next) {
       user = readUser(next);
       if (answer) checkVisitor();
+      if (shown) tellIdentity();
     },
     /**
      * Replaces what the box may run in this app — call it again as the

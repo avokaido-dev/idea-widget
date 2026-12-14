@@ -287,6 +287,52 @@ like. Use it to put the button in front of the right people; do not use it to
 keep anybody out. A verified sign-in proves who is looking, but the button
 still only opens a suggestion box.
 
+## Remembering who suggested what
+
+Out of the box the chat is anonymous: "your earlier suggestions" lives in one
+browser. If your app signs its own users in, your server can vouch for them,
+and the chat then remembers each person's suggestions on any device, counts an
+"add my voice to that request" once per person, and tells the interview a few
+facts you choose (their plan, their role).
+
+1. In Avokaido, open Feature ideas → your link → **Identify signed-in users**
+   and create the identity secret. It is shown once; keep it on your server.
+2. On your server, sign a short token for whoever is signed in:
+
+   ```js
+   import { SignJWT } from "jose";
+
+   const secret = new TextEncoder().encode(process.env.AVOKAIDO_IDENTITY_SECRET);
+   const token = await new SignJWT({
+     email: user.email,              // optional
+     name: user.name,                // optional
+     traits: { plan: "pro", role: "admin" }, // optional: ≤ 20 plain values, ≤ 2 KB
+   })
+     .setProtectedHeader({ alg: "HS256" })
+     .setSubject(String(user.id))    // required
+     .setAudience("avokaido-ideas")  // required, exactly this
+     .setIssuedAt()
+     .setExpirationTime("15m")       // at most an hour
+     .sign(secret);
+   ```
+
+3. Hand it to the widget — a function is best, so an expired token is fetched
+   again on the next open:
+
+   ```js
+   window.avokaido.identify({
+     id: user.id,
+     getToken: () => fetch("/api/avokaido-token").then((r) => r.text()),
+   });
+   ```
+
+   `token: "eyJ…"` works too. There is deliberately no `data-` attribute for
+   it: every script on the page can read an attribute.
+
+The widget never reads the token; it passes it to the chat, which passes it to
+Avokaido, which checks the signature. A token that does not check out leaves
+the person anonymous, exactly as before, and nothing breaks.
+
 ## Your own menu item, or an icon
 
 Three ways for people to open it, all onto the same dock over your page:
@@ -1104,6 +1150,7 @@ From the widget to the chat:
 | — | `problems?` on `avokaido:page`, `avokaido:stepped` and `avokaido:problems` | While a test runs: `{ entries: [{ kind, text, count, at, path }], dropped }`, what the log noted since it last went out — each entry once. `kind` is `error`, `console`, `request`, `dead_click` or `stall`; `at` is ms since the test began; `path` the page it happened on. Absent when there is nothing new. |
 | `avokaido:closed` | — | Put away and kept. |
 | `avokaido:visitor` | `token` | On open, when the host app gave `getIdToken`. |
+| `avokaido:identity` | `identityToken` (or null) | On open, and when `identify()` changes who is signed in; the app's own signed visitor token. |
 | `avokaido:navigated` | `id` | Right after an `avokaido:navigate` it took: the chat then does not move the page itself. |
 | `avokaido:reloading` | — | Right after an `avokaido:reload` the page did not cancel: it reloads once the new build is served, within 15 s. |
 | `avokaido:acted` | `id`, `ok`, `message` | After every `avokaido:action`, with its `id`: whether it was done, and what to tell the person (up to 300 characters, `""` for nothing). An unknown `actionId` is `ok: false`, `"No such action"`; a missing required param `"Missing <name>"`; a throw or rejection its message. |
