@@ -568,6 +568,14 @@ export function newsWords(n) {
   return n === 1 ? "1 update on your suggestions" : n + " updates on your suggestions";
 }
 
+/**
+ * Whether [v] is a news ticket as the chat hands them over: `nt_` and 32
+ * url-safe characters. Anything else is never kept or sent.
+ */
+export function isNewsTicket(v) {
+  return typeof v === "string" && /^nt_[A-Za-z0-9_-]{32}$/.test(v);
+}
+
 export function visitorBody(user) {
   return {
     id: user.id == null ? "" : String(user.id),
@@ -4532,6 +4540,8 @@ export function createIdeaWidget(options) {
       pageGrip(event.data);
     } else if (type === "avokaido:pending") {
       setPending(event.data.state);
+    } else if (type === "avokaido:news-ticket") {
+      keepNewsTicket(event.data.ticket);
     } else if (type === "avokaido:look") {
       setLook(event.data.look);
     } else if (type === "avokaido:launcher") {
@@ -4608,12 +4618,47 @@ export function createIdeaWidget(options) {
    * first. Opening the box clears it: the chat shows what moved and tells the
    * server so. Only the count reaches this page, never a title.
    *
-   * Asked once per page load and per person, and kept only in memory: the
-   * site's storage holds nothing about anybody (a single-page app asks once
-   * per load, not per screen).
+   * Asked once per page load and per person, and the count kept only in
+   * memory (a single-page app asks once per load, not per screen).
+   *
+   * AND FOR SOMEBODY THE APP DID NOT NAME, A TICKET. The chat remembers a
+   * person by this browser, or by the sign-in of an app built with Avokaido,
+   * without this page knowing who — and it keeps that in its own storage,
+   * which this page cannot read. So once the chat has loaded it hands over a
+   * news ticket (`avokaido:news-ticket`), which this page keeps per link and
+   * sends on later loads. THE ONE THING ABOUT A PERSON IN THE SITE'S STORAGE,
+   * deliberately: it names nobody and is good for nothing but "N updates".
+   * A ticket the server no longer knows is dropped at its first 404.
    */
   var news = 0;
   var newsSeq = 0;
+  var NEWS_TICKET_KEY = "avokaido.ideas.news-ticket:" + key;
+
+  function readNewsTicket() {
+    try {
+      var t = localStorage.getItem(NEWS_TICKET_KEY);
+      return isNewsTicket(t) ? t : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function keepNewsTicket(t) {
+    if (!isNewsTicket(t)) return;
+    try {
+      localStorage.setItem(NEWS_TICKET_KEY, t);
+    } catch (e) {
+      /* Private mode: no badge before the chat loads, nothing worse. */
+    }
+  }
+
+  function dropNewsTicket() {
+    try {
+      localStorage.removeItem(NEWS_TICKET_KEY);
+    } catch (e) {
+      /* Nothing to drop. */
+    }
+  }
 
   function setNews(n) {
     var next = n > 0 ? n : 0;
@@ -4626,14 +4671,23 @@ export function createIdeaWidget(options) {
   function checkNews() {
     var seq = ++newsSeq;
     var asked = user;
-    if (destroyed || !key || !asked || !audienceShown || !allowed()) return setNews(0);
-    identityTokenOf(asked, ID_TOKEN_WAIT_MS)
+    if (destroyed || !key || !audienceShown || !allowed()) return setNews(0);
+    (asked ? identityTokenOf(asked, ID_TOKEN_WAIT_MS) : Promise.resolve(null))
       .then(function (token) {
-        if (!token || seq !== newsSeq) return null;
+        if (seq !== newsSeq) return null;
+        // The app's own token when it gave one; else the chat's ticket.
+        var ticket = token ? null : readNewsTicket();
+        if (!token && !ticket) return null;
+        var headers = token
+          ? { "X-Avokaido-Identity": token }
+          : { "X-Avokaido-News-Ticket": ticket };
         return fetch(origin + "/api/idea/visitor/" + encodeURIComponent(key) + "/news", {
           credentials: "omit",
-          headers: { "X-Avokaido-Identity": token },
-        }).then(function (r) { return r.ok ? r.json() : null; });
+          headers: headers,
+        }).then(function (r) {
+          if (r.status === 404 && ticket) dropNewsTicket();
+          return r.ok ? r.json() : null;
+        });
       })
       .then(function (body) {
         if (seq !== newsSeq || asked !== user) return;

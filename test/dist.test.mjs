@@ -21,6 +21,7 @@ import {
   fnv1a32,
   idTokenWithin,
   identityTokenOf,
+  isNewsTicket,
   languagesOf,
   matchesLocale,
   matchesPath,
@@ -1570,7 +1571,8 @@ describe("updates on their suggestions, on the launcher", () => {
   });
 
   it("asks with the app's token in a header, never the address, and no cookie", () => {
-    assert.match(core, /"\/api\/idea\/visitor\/" \+ encodeURIComponent\(key\) \+ "\/news", \{\n\s+credentials: "omit",\n\s+headers: \{ "X-Avokaido-Identity": token \}/);
+    assert.match(core, /"\/api\/idea\/visitor\/" \+ encodeURIComponent\(key\) \+ "\/news", \{\n\s+credentials: "omit",\n\s+headers: headers,/);
+    assert.match(core, /\? \{ "X-Avokaido-Identity": token \}\n\s+: \{ "X-Avokaido-News-Ticket": ticket \}/);
   });
 
   it("asks once the link has answered, and when identify() changes who it is", () => {
@@ -1584,5 +1586,24 @@ describe("updates on their suggestions, on the launcher", () => {
     assert.match(core, /tellIdentity\(\);\n\s+clearNews\(\);/);
     assert.match(core, /emit\("news", \{ updates: news \}\)/);
     assert.match(dist, /"1 update on your suggestions"/);
+  });
+});
+
+describe("the chat's news ticket, for somebody the app did not name", () => {
+  it("takes only a ticket of the chat's shape", () => {
+    assert.equal(isNewsTicket("nt_" + "a".repeat(32)), true);
+    assert.equal(isNewsTicket("nt_" + "a".repeat(31)), false);
+    assert.equal(isNewsTicket("nt_" + "a".repeat(31) + "/"), false);
+    assert.equal(isNewsTicket(null), false);
+  });
+
+  it("keeps it per link from the chat's message, and drops it when the server forgets it", () => {
+    assert.match(core, /type === "avokaido:news-ticket"\) \{\n\s+keepNewsTicket\(event\.data\.ticket\);/);
+    assert.match(core, /var NEWS_TICKET_KEY = "avokaido\.ideas\.news-ticket:" \+ key;/);
+    assert.match(core, /if \(r\.status === 404 && ticket\) dropNewsTicket\(\);/);
+  });
+
+  it("prefers the app's own token, and asks with neither for nobody", () => {
+    assert.match(core, /var ticket = token \? null : readNewsTicket\(\);\n\s+if \(!token && !ticket\) return null;/);
   });
 });
