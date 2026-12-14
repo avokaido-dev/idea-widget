@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Updates on their suggestions, on the launcher.** For a person the app signed
+in with a token (`identify({ token | getToken })`), the widget asks once per
+page load how many of their suggestions moved since they last opened the chat
+(`GET /api/idea/visitor/:key/news`, token in `X-Avokaido-Identity`, no cookie).
+The launcher shows the waiting-request dot with the count in words ("1 update
+on your suggestions"); a request waiting is said first. The host page gets
+`avokaido:news { updates }`. Opening the box clears it. Nothing is kept in the
+site's storage.
+
 ## 1.29.0
 
 **Other pages of the site, copied for the design canvas.** The box's design
