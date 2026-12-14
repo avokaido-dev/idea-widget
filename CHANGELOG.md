@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Updates for somebody the app did not name.** The chat now remembers people by
+the sign-in of an app built with Avokaido, or by the browser alone (like an
+anonymous cart). It hands the widget a count-only news ticket,
+`avokaido:news-ticket { ticket }`, which the widget keeps per link in the site's
+localStorage (`avokaido.ideas.news-ticket:<key>`) and sends as
+`X-Avokaido-News-Ticket` for the badge when the app gave no token. It names
+nobody and is good only for "N updates". It is dropped at its first 404.
+
 **Updates on their suggestions, on the launcher.** For a person the app signed
 in with a token (`identify({ token | getToken })`), the widget asks once per
 page load how many of their suggestions moved since they last opened the chat

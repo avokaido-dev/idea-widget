@@ -338,7 +338,14 @@ back, Omar") and says which of their suggestions moved since their last visit.
 While the box is closed, the launcher shows the waiting-request dot with "2
 updates on your suggestions" as its words, and the page gets
 `avokaido:news { updates }`. Opening the box clears it. Only the count reaches
-your page, never a title, and nothing about the person is kept in its storage.
+your page, never a title.
+
+You don't need any of this for the badge to work. The chat also remembers people
+by the sign-in of an app built with Avokaido, or by their browser alone, and
+then hands the widget a *news ticket* (`avokaido:news-ticket`). The ticket can
+only fetch "N updates". The widget keeps it per link in your site's localStorage
+(`avokaido.ideas.news-ticket:<key>`). It names nobody, and it is the only thing
+about a visitor the widget keeps there.
 
 To see whether your server's tokens work, paste one into **Test a token** under
 Identify signed-in users. It says who the chat will know it as, or why it would
