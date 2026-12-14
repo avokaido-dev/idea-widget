@@ -20,6 +20,7 @@ import {
   flattenContext,
   fnv1a32,
   idTokenWithin,
+  identityTokenOf,
   languagesOf,
   matchesLocale,
   matchesPath,
@@ -1516,5 +1517,45 @@ describe("the app's own actions, run by the box", () => {
     assert.match(tag, /window\.avokaido\.actions = registry\(readActions, widget\.setActions, window\.avokaido\.actions\);/);
     assert.match(tag, /early\.queue\.forEach/);
     assert.equal(/data-actions/.test(dist), false);
+  });
+});
+
+describe("the app's own signed token for who is signed in", () => {
+  it("keeps an own token or getToken, and turns a token into a getter", async () => {
+    const withToken = readUser({ id: 1, token: "a.b.c" });
+    assert.equal(await identityTokenOf(withToken, 100), "a.b.c");
+    const withGetter = readUser({ id: 1, getToken: async () => "d.e.f" });
+    assert.equal(await identityTokenOf(withGetter, 100), "d.e.f");
+    // A getter wins over a string, so a page can refresh an expired one.
+    const both = readUser({ token: "old.old.old", getToken: () => "new.new.new" });
+    assert.equal(await identityTokenOf(both, 100), "new.new.new");
+  });
+
+  it("takes neither from a prototype", async () => {
+    class Session {
+      get token() {
+        return "x.y.z";
+      }
+      getToken() {
+        return "x.y.z";
+      }
+    }
+    const user = readUser(new Session());
+    assert.equal("getToken" in user, false);
+    assert.equal(await identityTokenOf(user, 100), null);
+  });
+
+  it("is null for nobody, no token, or something that is not token-shaped", async () => {
+    assert.equal(await identityTokenOf(null, 100), null);
+    assert.equal(await identityTokenOf(readUser({ id: 1 }), 100), null);
+    assert.equal(await identityTokenOf(readUser({ token: "has spaces in it" }), 100), null);
+    assert.equal(await identityTokenOf(readUser({ token: 42 }), 100), null);
+  });
+
+  it("posts it as avokaido:identity and never as a data- attribute", () => {
+    const widget = readFileSync(join(root, "src/widget.js"), "utf8");
+    const tag = readFileSync(join(root, "src/script-tag.js"), "utf8");
+    assert.match(widget, /type: "avokaido:identity", identityToken:/);
+    assert.equal(/data-user-token/.test(tag), false);
   });
 });

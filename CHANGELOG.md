@@ -18,6 +18,14 @@ page of the same site now opens a test copy of that page too:
 - The widget inside that frame stays asleep (`data-avokaido-copy`): no
   launcher, no conversation, nothing sent.
 
+**Remembering who suggested what.** `identify()` and `options.user` take a
+`token` (or a `getToken` function): a short HS256 JWT the app's own server
+signs with the link's identity secret. The widget hands it to the chat on
+every open, and again when `identify()` changes who is signed in, as
+`avokaido:identity { identityToken }` (null when nobody is). Never decoded
+here, never put in an attribute; only an own property of the object counts,
+as for `getIdToken`. See "Remembering who suggested what" in the README.
+
 ## 1.28.1
 
 **The page copy keeps a site's photos.** A picture over 200 KB is drawn again
