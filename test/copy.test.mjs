@@ -5,7 +5,17 @@
 
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { cssUrlsAbsolute, cssUrlsIn, scrubText } from "../src/copy.js";
+import {
+  copyOtherPage,
+  cssUrlsAbsolute,
+  cssUrlsIn,
+  lighter,
+  scrubText,
+  sideFor,
+  SHRINK_MAX_SIDE,
+  SHRINK_MIN_SIDE,
+  SHRINK_OVER_BYTES,
+} from "../src/copy.js";
 
 describe("scrubText", () => {
   it("replaces emails and phone numbers", () => {
@@ -35,5 +45,58 @@ describe("cssUrlsIn", () => {
   it("lists each absolute url once, and no data: urls", () => {
     const css = 'a{b:url("https://s.test/f.woff2")} c{d:url("https://s.test/f.woff2")} e{f:url("data:x")}';
     assert.deepEqual(cssUrlsIn(css), ["https://s.test/f.woff2"]);
+  });
+});
+
+describe("lighter", () => {
+  const heavy = SHRINK_OVER_BYTES + 1;
+
+  it("keeps a picture that is light already", async () => {
+    const blob = new Blob([new Uint8Array(1000)], { type: "image/png" });
+    assert.equal(await lighter(blob, 800), blob);
+  });
+
+  it("keeps fonts, drawings and GIFs as they are, however heavy", async () => {
+    for (const type of ["font/woff2", "image/svg+xml", "image/gif"]) {
+      const blob = new Blob([new Uint8Array(heavy)], { type });
+      assert.equal(await lighter(blob, 800), blob, type);
+    }
+  });
+
+  it("keeps a picture where the browser cannot draw it again", async () => {
+    // Node has no createImageBitmap: as an old browser, nothing is drawn.
+    const blob = new Blob([new Uint8Array(heavy)], { type: "image/png" });
+    assert.equal(await lighter(blob, 800), blob);
+  });
+});
+
+describe("sideFor", () => {
+  const img = (w, h, nw, nh) => ({
+    getBoundingClientRect: () => ({ width: w, height: h }),
+    naturalWidth: nw,
+    naturalHeight: nh,
+  });
+
+  it("is twice what a cover picture is shown at, by the scale it is drawn at", () => {
+    // 1200 x 896 in a 395 x 395 card is drawn at 395 / 896: 529 px wide.
+    assert.equal(sideFor(img(395, 395, 1200, 896)), Math.round(1200 * (395 / 896) * 2));
+  });
+
+  it("stays between the smallest and largest side", () => {
+    assert.equal(sideFor(img(40, 40, 1200, 1200)), SHRINK_MIN_SIDE);
+    assert.equal(sideFor(img(1338, 753, 1376, 768)), SHRINK_MAX_SIDE);
+  });
+
+  it("is the largest side for a picture not loaded or not shown", () => {
+    assert.equal(sideFor(img(370, 277, 0, 0)), SHRINK_MAX_SIDE);
+    assert.equal(sideFor(img(0, 0, 1200, 896)), SHRINK_MAX_SIDE);
+  });
+});
+
+describe("copyOtherPage", () => {
+  it("copies only a page of this site, named by a path from its root (AVO-1371)", async () => {
+    for (const path of ["https://x.test/a", "//x.test/a", "/\\x.test", "about", "", "/" + "a".repeat(400), 7]) {
+      await assert.rejects(copyOtherPage(path), /^Error: path$/, String(path));
+    }
   });
 });

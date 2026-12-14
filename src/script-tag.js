@@ -65,8 +65,21 @@ function themeFrom(el) {
   }
 }
 
+/**
+ * Asleep inside the frame this widget opens to copy another page of the site
+ * (AVO-1371, `copyOtherPage`): that page is read, never used, so it gets no
+ * launcher, no conversation, and nothing is sent from it.
+ */
+function inCopyFrame() {
+  try {
+    return !!(window.frameElement && window.frameElement.hasAttribute("data-avokaido-copy"));
+  } catch (e) {
+    return false;
+  }
+}
+
 var script = document.currentScript;
-if (script) {
+if (script && !inCopyFrame()) {
   var key = (script.getAttribute("data-key") || "").trim();
   if (!key) {
     // Named clearly, because the symptom otherwise is "nothing happened" on a

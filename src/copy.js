@@ -29,6 +29,19 @@ export var COPY_MAX_CHARS = 7500000;
 var IMAGE_MAX_BYTES = 1500000;
 var IMAGES_MAX = 120;
 
+/**
+ * A picture heavier than this is drawn again before it goes in: no bigger
+ * than twice the size it is shown at (and never past [SHRINK_MAX_SIDE] on its
+ * longest side), as a lighter kind of file. A site's own photos are often
+ * far heavier than what is on screen — a 1200 × 896 PNG of 1.8 MB in a card
+ * 400 pixels wide — and would otherwise be left out of the copy, or push it
+ * past [COPY_MAX_CHARS] so that every picture goes.
+ */
+export var SHRINK_OVER_BYTES = 200000;
+export var SHRINK_MAX_SIDE = 1600;
+export var SHRINK_MIN_SIDE = 480;
+var SHRINK_QUALITY = 0.82;
+
 /** A transparent pixel, for a picture that cannot come along. */
 var BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
@@ -83,16 +96,99 @@ function dataUrl(blob) {
   });
 }
 
+/** A canvas as a `Blob` of [type], or null where the browser cannot. */
+function canvasBlob(canvas, type, quality) {
+  return new Promise(function (resolve) {
+    try {
+      canvas.toBlob(function (blob) {
+        resolve(blob);
+      }, type, quality);
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Whether a drawn picture has parts you can see through: read from a small
+ * copy of it, where any such part still shows as less than full cover.
+ */
+function seeThrough(canvas) {
+  try {
+    var small = document.createElement("canvas");
+    small.width = 48;
+    small.height = 48;
+    var ctx = small.getContext("2d");
+    ctx.drawImage(canvas, 0, 0, 48, 48);
+    var px = ctx.getImageData(0, 0, 48, 48).data;
+    for (var i = 3; i < px.length; i += 4) if (px[i] < 250) return true;
+    return false;
+  } catch (e) {
+    return true;
+  }
+}
+
+/**
+ * A picture as a lighter file (see [SHRINK_OVER_BYTES]): drawn again with
+ * its longest side at most [side] pixels, as WebP where the browser writes
+ * it, else JPEG — or PNG for one with see-through parts, which JPEG would
+ * fill with black. A picture already light, a drawing (SVG), a GIF that may
+ * move, anything that is not a picture (a font), one this browser cannot
+ * draw, and one that would not come out lighter all stay as they are.
+ */
+export function lighter(blob, side) {
+  var type = String(blob.type || "").toLowerCase();
+  if (blob.size <= SHRINK_OVER_BYTES) return Promise.resolve(blob);
+  if (/svg|gif/.test(type) || (type && type.indexOf("image/") !== 0)) return Promise.resolve(blob);
+  if (typeof createImageBitmap !== "function") return Promise.resolve(blob);
+  return createImageBitmap(blob)
+    .then(function (bitmap) {
+      var longest = Math.max(bitmap.width, bitmap.height);
+      var k = longest > side ? side / longest : 1;
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * k));
+      canvas.height = Math.max(1, Math.round(bitmap.height * k));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      if (bitmap.close) bitmap.close();
+      return canvasBlob(canvas, "image/webp", SHRINK_QUALITY).then(function (out) {
+        if (out && out.type === "image/webp") return out;
+        // Safari writes no WebP: it hands back a PNG instead.
+        if (/png|webp|avif/.test(type) && seeThrough(canvas)) return canvasBlob(canvas, "image/png");
+        return canvasBlob(canvas, "image/jpeg", SHRINK_QUALITY);
+      });
+    })
+    .then(function (out) {
+      return out && out.size < blob.size ? out : blob;
+    })
+    .catch(function () {
+      return blob;
+    });
+}
+
 /**
  * A URL's bytes as a data: URL, or null: from this page's own site as it
- * is, from anywhere else only if that site allows reading it.
+ * is, from anywhere else only if that site allows reading it. A picture
+ * heavier than it needs to be comes as a lighter one ([lighter]), with its
+ * longest side at most [side] pixels.
+ *
+ * ONCE MORE FROM THE NETWORK. A picture this page showed before its site
+ * allowed reading it can sit in the browser's cache without that permission,
+ * and the browser then refuses it from there; a second try skips the cache.
  */
-function inline(url, cache) {
+function inline(url, cache, side) {
   if (cache[url] !== undefined) return cache[url];
   var sameSite = url.indexOf(location.origin + "/") === 0;
-  cache[url] = fetch(url, sameSite ? {} : { mode: "cors", credentials: "omit" })
+  var cross = { mode: "cors", credentials: "omit" };
+  cache[url] = fetch(url, sameSite ? {} : cross)
+    .catch(function (e) {
+      if (sameSite) throw e;
+      return fetch(url, { mode: "cors", credentials: "omit", cache: "reload" });
+    })
     .then(function (r) {
       return r.ok ? r.blob() : null;
+    })
+    .then(function (blob) {
+      return blob ? lighter(blob, side || SHRINK_MAX_SIDE) : null;
     })
     .then(function (blob) {
       return blob && blob.size <= IMAGE_MAX_BYTES ? dataUrl(blob) : null;
@@ -103,11 +199,27 @@ function inline(url, cache) {
   return cache[url];
 }
 
-/** Every stylesheet this page can read, inlined in order, urls absolute. */
-function styleText() {
+/**
+ * The longest side a picture needs in the copy: twice what it is shown at
+ * on this page — the copy is also seen at a second, larger size — between
+ * [SHRINK_MIN_SIDE] and [SHRINK_MAX_SIDE]. A picture filling its box
+ * (`object-fit: cover`) is shown larger than the box on one side, so it is
+ * measured by the scale it is drawn at, not by the box.
+ */
+export function sideFor(img) {
+  var box = img.getBoundingClientRect();
+  var w = img.naturalWidth;
+  var h = img.naturalHeight;
+  if (!w || !h || !box.width || !box.height) return SHRINK_MAX_SIDE;
+  var shown = Math.max(w, h) * Math.max(box.width / w, box.height / h) * 2;
+  return Math.round(Math.min(SHRINK_MAX_SIDE, Math.max(SHRINK_MIN_SIDE, shown)));
+}
+
+/** Every stylesheet [doc] can read, inlined in order, urls absolute. */
+function styleText(doc) {
   var out = [];
-  var sheets = Array.prototype.slice.call(document.styleSheets);
-  if (document.adoptedStyleSheets) sheets = sheets.concat(document.adoptedStyleSheets);
+  var sheets = Array.prototype.slice.call(doc.styleSheets);
+  if (doc.adoptedStyleSheets) sheets = sheets.concat(doc.adoptedStyleSheets);
   sheets.forEach(function (sheet) {
     var owner = sheet.ownerNode;
     if (owner && owner.closest && owner.closest("[data-avokaido]")) return;
@@ -117,7 +229,7 @@ function styleText() {
           return r.cssText;
         })
         .join("\n");
-      var css = cssUrlsAbsolute(rules, sheet.href || location.href);
+      var css = cssUrlsAbsolute(rules, sheet.href || doc.location.href);
       var media = sheet.media && sheet.media.mediaText;
       out.push(media && media !== "all" ? "@media " + media + "{" + css + "}" : css);
     } catch (e) {
@@ -202,7 +314,7 @@ function pictures(live, copy, cache) {
         return;
       }
       waits.push(
-        inline(src, cache).then(function (url) {
+        inline(src, cache, sideFor(l)).then(function (url) {
           c.setAttribute("src", url || BLANK);
         }),
       );
@@ -229,13 +341,17 @@ function inlineCss(css, cache) {
 
 /**
  * The copy: one HTML document and the window it was seen in. Rejects with
- * `too_big` for a page that does not fit even without its pictures.
+ * `too_big` for a page that does not fit even without its pictures. [doc] is
+ * this page, unless another page of the site was opened to be copied
+ * ([copyOtherPage]).
  */
-export function copyPage() {
+export function copyPage(doc) {
+  doc = doc || document;
+  var win = doc.defaultView || window;
   var cache = {};
-  var copy = document.documentElement.cloneNode(true);
-  freezeState(document.documentElement, copy);
-  return pictures(document.documentElement, copy, cache)
+  var copy = doc.documentElement.cloneNode(true);
+  freezeState(doc.documentElement, copy);
+  return pictures(doc.documentElement, copy, cache)
     .then(function () {
       copy
         .querySelectorAll(
@@ -253,22 +369,23 @@ export function copyPage() {
       copy.querySelectorAll("a[href^='mailto:'], a[href^='tel:']").forEach(function (a) {
         a.setAttribute("href", "#");
       });
+      pagePaths(doc, copy);
       var body = copy.querySelector("body") || copy;
-      var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      var walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       var node;
       while ((node = walker.nextNode())) node.nodeValue = scrubText(node.nodeValue);
-      return inlineCss(styleText(), cache);
+      return inlineCss(styleText(doc), cache);
     })
     .then(function (css) {
       var head = copy.querySelector("head");
-      var meta = document.createElement("meta");
+      var meta = doc.createElement("meta");
       meta.setAttribute("charset", "utf-8");
       head.insertBefore(meta, head.firstChild);
-      var style = document.createElement("style");
+      var style = doc.createElement("style");
       style.textContent = css;
       head.appendChild(style);
       // A copy is a picture: nothing moves, nothing waits to fade in.
-      var still = document.createElement("style");
+      var still = doc.createElement("style");
       still.textContent =
         "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}";
       head.appendChild(still);
@@ -281,10 +398,151 @@ export function copyPage() {
       if (html.length > COPY_MAX_CHARS) throw new Error("too_big");
       return {
         html: html,
-        width: window.innerWidth,
-        height: window.innerHeight,
-        scrollY: Math.round(window.scrollY),
-        title: document.title,
+        width: win.innerWidth,
+        height: win.innerHeight,
+        scrollY: Math.round(win.scrollY),
+        title: doc.title,
       };
     });
+}
+
+/**
+ * A link to another page of this site, as a path from the site's root and
+ * nothing after it: the copy keeps where it goes, and the canvas opens a copy
+ * of that page when it is tried (AVO-1371). A link off the site, or within
+ * the page, is left as it is, and goes nowhere in the copy.
+ */
+function pagePaths(doc, copy) {
+  var here = doc.location.pathname;
+  copy.querySelectorAll("a[href]").forEach(function (a) {
+    var u;
+    try {
+      u = new URL(a.getAttribute("href"), doc.baseURI);
+    } catch (e) {
+      return;
+    }
+    if (u.origin !== doc.location.origin || !/^https?:$/.test(u.protocol)) return;
+    // The path alone: a query is where `?token=` lives, and the copy never carries one along.
+    if (u.pathname === here && u.hash) return;
+    a.setAttribute("href", u.pathname);
+  });
+}
+
+/** How long another page of the site may take to open, draw itself and be copied. */
+export var OTHER_PAGE_WAIT_MS = 20000;
+
+/**
+ * ANOTHER PAGE OF THIS SITE, copied like this one (AVO-1371: other pages on
+ * the canvas). [path] is a path from the site's root; anything else is
+ * refused. The page is opened out of sight in a frame the size of this
+ * window — the same site, so it can be read like this page — given a moment
+ * to draw itself ([drawn]), copied, and taken away. The widget in that frame
+ * stays asleep (`data-avokaido-copy`, see script-tag.js). Rejects with
+ * `path`, `timeout`, `too_big` or `failed`.
+ */
+export function copyOtherPage(path) {
+  return new Promise(function (resolve, reject) {
+    var url = null;
+    if (typeof path === "string" && path.length <= 400 && /^\/(?![\/\\])/.test(path)) {
+      try {
+        url = new URL(path, location.origin);
+      } catch (e) {
+        url = null;
+      }
+    }
+    if (!url || url.origin !== location.origin) {
+      reject(new Error("path"));
+      return;
+    }
+    var w = window.innerWidth;
+    var h = window.innerHeight;
+    var frame = document.createElement("iframe");
+    frame.setAttribute("data-avokaido-copy", "");
+    frame.setAttribute("aria-hidden", "true");
+    frame.setAttribute("tabindex", "-1");
+    frame.style.cssText =
+      "position:fixed;top:0;left:" + -(w + 64) + "px;width:" + w + "px;height:" + h + "px;" +
+      "border:0;margin:0;padding:0;visibility:hidden;pointer-events:none;z-index:-1";
+    var done = false;
+    var timer = setTimeout(function () {
+      end(new Error("timeout"));
+    }, OTHER_PAGE_WAIT_MS);
+    function end(err, copy) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (frame.parentNode) frame.parentNode.removeChild(frame);
+      if (err) reject(err);
+      else resolve(copy);
+    }
+    frame.addEventListener("load", function () {
+      var doc = null;
+      try {
+        doc = frame.contentDocument;
+      } catch (e) {
+        doc = null;
+      }
+      // Sent somewhere else on the way (another site's sign-in, say), or
+      // refused in a frame: not a page of this site to copy.
+      if (!doc || !doc.body || doc.location.origin !== location.origin) {
+        end(new Error("failed"));
+        return;
+      }
+      drawn(doc)
+        .then(function () {
+          return copyPage(doc);
+        })
+        .then(
+          function (copy) {
+            end(null, copy);
+          },
+          function (e) {
+            end(e && e.message === "too_big" ? e : new Error("failed"));
+          },
+        );
+    });
+    frame.src = url.pathname;
+    (document.body || document.documentElement).appendChild(frame);
+  });
+}
+
+/** A page opened to be copied has drawn itself once it has been still this long… */
+var DRAWN_QUIET_MS = 400;
+/** …or once this long has passed: a page with a carousel is never still. */
+var DRAWN_MAX_MS = 6000;
+
+/**
+ * Once a page opened in a frame has drawn itself: its fonts are in, it has
+ * text, and nothing in it has changed for [DRAWN_QUIET_MS] — an app fills
+ * itself in after it loads — or [DRAWN_MAX_MS] has passed.
+ */
+function drawn(doc) {
+  return new Promise(function (resolve) {
+    var start = Date.now();
+    var last = start;
+    var watch = null;
+    try {
+      watch = new doc.defaultView.MutationObserver(function () {
+        last = Date.now();
+      });
+      watch.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+    } catch (e) {
+      watch = null;
+    }
+    var fonts = doc.fonts && doc.fonts.ready ? doc.fonts.ready : Promise.resolve();
+    Promise.resolve(fonts)
+      .then(null, function () {})
+      .then(function () {
+        (function check() {
+          var now = Date.now();
+          var text = !!(doc.body && /\S/.test(doc.body.textContent || ""));
+          if ((text && now - last >= DRAWN_QUIET_MS) || now - start >= DRAWN_MAX_MS) {
+            if (watch) watch.disconnect();
+            resolve();
+            return;
+          }
+          setTimeout(check, 100);
+        })();
+      });
+  });
 }
