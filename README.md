@@ -333,6 +333,17 @@ The widget never reads the token; it passes it to the chat, which passes it to
 Avokaido, which checks the signature. A token that does not check out leaves
 the person anonymous, exactly as before, and nothing breaks.
 
+Once someone is signed in this way, the chat greets them by name ("Welcome
+back, Omar") and says which of their suggestions moved since their last visit.
+While the box is closed, the launcher shows the waiting-request dot with "2
+updates on your suggestions" as its words, and the page gets
+`avokaido:news { updates }`. Opening the box clears it. Only the count reaches
+your page, never a title, and nothing about the person is kept in its storage.
+
+To see whether your server's tokens work, paste one into **Test a token** under
+Identify signed-in users. It says who the chat will know it as, or why it would
+be refused.
+
 ## Your own menu item, or an icon
 
 Three ways for people to open it, all onto the same dock over your page:

@@ -559,6 +559,15 @@ export function identityTokenOf(user, ms) {
  * What the audience check posts about the visitor: the description, never
  * the token function. EXPORTED FOR ITS TESTS AND FOR NOTHING ELSE.
  */
+/**
+ * What the launcher says when some of the person's suggestions moved since
+ * they last opened the chat: a count in words, never a bare number.
+ */
+export function newsWords(n) {
+  if (!(n > 0)) return "";
+  return n === 1 ? "1 update on your suggestions" : n + " updates on your suggestions";
+}
+
 export function visitorBody(user) {
   return {
     id: user.id == null ? "" : String(user.id),
@@ -1615,6 +1624,7 @@ export function createIdeaWidget(options) {
       audienceShown = true;
       if (themeNow && themeNow.brand) reportLook(themeNow.brand);
       checkVisitor();
+      checkNews();
     })
     .catch(function () {
       decided = true;
@@ -2721,6 +2731,7 @@ export function createIdeaWidget(options) {
     }
     postToFrame(message);
     tellIdentity();
+    clearNews();
     if (user && typeof user.getIdToken === "function") {
       idTokenWithin(user.getIdToken, ID_TOKEN_WAIT_MS)
         .then(function (token) {
@@ -4588,6 +4599,56 @@ export function createIdeaWidget(options) {
   };
   var pending = null;
 
+  /**
+   * UPDATES ON THEIR SUGGESTIONS. For a person the app signed in with a
+   * token (`identify({ token | getToken })`), how many of their suggestions
+   * moved since they last opened the chat — asked once the link has answered,
+   * and again when `identify()` changes who it is. Shown with the same dot as
+   * a request waiting, said in words ([newsWords]); a request waiting is said
+   * first. Opening the box clears it: the chat shows what moved and tells the
+   * server so. Only the count reaches this page, never a title.
+   *
+   * Asked once per page load and per person, and kept only in memory: the
+   * site's storage holds nothing about anybody (a single-page app asks once
+   * per load, not per screen).
+   */
+  var news = 0;
+  var newsSeq = 0;
+
+  function setNews(n) {
+    var next = n > 0 ? n : 0;
+    if (next === news) return;
+    news = next;
+    drawPending();
+    emit("news", { updates: news });
+  }
+
+  function checkNews() {
+    var seq = ++newsSeq;
+    var asked = user;
+    if (destroyed || !key || !asked || !audienceShown || !allowed()) return setNews(0);
+    identityTokenOf(asked, ID_TOKEN_WAIT_MS)
+      .then(function (token) {
+        if (!token || seq !== newsSeq) return null;
+        return fetch(origin + "/api/idea/visitor/" + encodeURIComponent(key) + "/news", {
+          credentials: "omit",
+          headers: { "X-Avokaido-Identity": token },
+        }).then(function (r) { return r.ok ? r.json() : null; });
+      })
+      .then(function (body) {
+        if (seq !== newsSeq || asked !== user) return;
+        // A 404 (identity off for this link, or an older backend) is no news.
+        setNews(body && typeof body.updates === "number" ? body.updates : 0);
+      })
+      .catch(function () {});
+  }
+
+  /** The box opened: what moved is on its way to being seen. */
+  function clearNews() {
+    newsSeq++;
+    setNews(0);
+  }
+
   function setPending(state) {
     var next = state === "ready" || state === "waiting" ? state : null;
     if (next === pending) return;
@@ -4605,13 +4666,13 @@ export function createIdeaWidget(options) {
     var el = root && root.querySelector(".launcher");
     if (!el) return;
     var round = shape() === "icon";
-    var says = pending ? PENDING_SAYS[pending] : "";
+    var says = pending ? PENDING_SAYS[pending] : newsWords(news);
     // HOW FAR THE CONVERSATION IS, while one is going: the words the chat's
     // own pill says, so pointing at the button tells what the fill means.
     var progress = level
       ? level.thinking ? "Thinking…" : level.percent + " % understood"
       : "";
-    el.classList.toggle("pending", Boolean(pending));
+    el.classList.toggle("pending", Boolean(pending) || news > 0);
     el.classList.toggle("progress", Boolean(progress) && !says);
     var tip = el.querySelector(".tip");
     if (tip) tip.textContent = says || progress || (round ? label : "");
@@ -5003,6 +5064,7 @@ export function createIdeaWidget(options) {
       user = readUser(next);
       if (answer) checkVisitor();
       if (shown) tellIdentity();
+      else checkNews();
     },
     /**
      * Replaces what the box may run in this app — call it again as the

@@ -25,6 +25,7 @@ import {
   matchesLocale,
   matchesPath,
   mergeAnswer,
+  newsWords,
   normaliseLang,
   passesResidual,
   readActions,
@@ -740,7 +741,7 @@ describe("looking like the site", () => {
     assert.match(core, /var system = systemTheme\(body\.theme\);\s+if \(system && JSON\.stringify\(system\) !== JSON\.stringify\(teamTheme\)\) \{\s+teamTheme = system;/);
     // The look is settled before the visitor is asked about, which is what
     // first shows the button (`settle`).
-    assert.match(core, /if \(lookChanged && host\) readTheme\(\);[\s\S]{0,240}checkVisitor\(\);\n\s+\}\)/);
+    assert.match(core, /if \(lookChanged && host\) readTheme\(\);[\s\S]{0,240}checkVisitor\(\);\n\s+checkNews\(\);\n\s+\}\)/);
   });
 
   it("reports only a look read off the page, three colours, once a view, with no credentials", () => {
@@ -1557,5 +1558,31 @@ describe("the app's own signed token for who is signed in", () => {
     const tag = readFileSync(join(root, "src/script-tag.js"), "utf8");
     assert.match(widget, /type: "avokaido:identity", identityToken:/);
     assert.equal(/data-user-token/.test(tag), false);
+  });
+});
+
+describe("updates on their suggestions, on the launcher", () => {
+  it("says the count in words, never a bare number", () => {
+    assert.equal(newsWords(0), "");
+    assert.equal(newsWords(undefined), "");
+    assert.equal(newsWords(1), "1 update on your suggestions");
+    assert.equal(newsWords(3), "3 updates on your suggestions");
+  });
+
+  it("asks with the app's token in a header, never the address, and no cookie", () => {
+    assert.match(core, /"\/api\/idea\/visitor\/" \+ encodeURIComponent\(key\) \+ "\/news", \{\n\s+credentials: "omit",\n\s+headers: \{ "X-Avokaido-Identity": token \}/);
+  });
+
+  it("asks once the link has answered, and when identify() changes who it is", () => {
+    assert.match(core, /checkVisitor\(\);\n\s+checkNews\(\);/);
+    assert.match(core, /if \(shown\) tellIdentity\(\);\n\s+else checkNews\(\);/);
+  });
+
+  it("uses the waiting dot, says a waiting request first, and clears on open", () => {
+    assert.match(core, /el\.classList\.toggle\("pending", Boolean\(pending\) \|\| news > 0\)/);
+    assert.match(core, /var says = pending \? PENDING_SAYS\[pending\] : newsWords\(news\);/);
+    assert.match(core, /tellIdentity\(\);\n\s+clearNews\(\);/);
+    assert.match(core, /emit\("news", \{ updates: news \}\)/);
+    assert.match(dist, /"1 update on your suggestions"/);
   });
 });
