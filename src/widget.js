@@ -1467,6 +1467,10 @@ export function createIdeaWidget(options) {
     var begin = function () {
       if (destroyed || introState !== "running") return;
       var tour = pageTour();
+      // SEEN ONCE IT IS ON SCREEN, not once it is finished: an app that takes
+      // the widget down on some pages, or a reload, ends it with no answer,
+      // and it would be back on the next page, every time.
+      markIntroSeen(localStorage, who);
       introRun = runIntro({
         root: root,
         launcher: launcherEl,
@@ -1477,7 +1481,6 @@ export function createIdeaWidget(options) {
         onEnd: function (how) {
           introRun = null;
           introState = "done";
-          markIntroSeen(localStorage, who);
           var t = how.tour ? pageTour() : null;
           tellIntro({ state: "done", tour: Boolean(t) });
           if (t) t.start();

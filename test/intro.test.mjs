@@ -82,6 +82,54 @@ describe("seen", () => {
   });
 });
 
+describe("shown once", () => {
+  // The widget's own maybeIntro, run against stand-ins for the page.
+  const widget = readFileSync(join(root, "src/widget.js"), "utf8");
+  const from = widget.indexOf("  function maybeIntro(force) {");
+  const source = widget.slice(from, widget.indexOf("\n  }\n", from) + 5);
+
+  function mount(localStorage, modal) {
+    const page = { shown: 0, told: [], modal };
+    const run = new Function(
+      "page", "localStorage", "introSeen", "markIntroSeen",
+      `var introState = null, introRun = null, introOn = true, decided = true;
+       var destroyed = false, teardownIntro = false, teardown = [], launcher = "icon";
+       var user = { id: "u1" }, MARK_VIEWBOX = "", MARK_SHAPES = "";
+       var INTRO_TOUR_WAIT_MS = 0, INTRO_MODAL_POLL_MS = 0;
+       var root = { querySelector: function () { return {}; } };
+       var document = { documentElement: { lang: "en" } }, navigator = { languages: ["en"] };
+       function allowed() { return true; }
+       function pageTour() { return { start: function () {} }; }
+       function pageModalOpen() { return Boolean(page.modal); }
+       function introLang() { return "en"; }
+       function setTimeout() {}
+       function tellIntro(d) { page.told.push(d.state); }
+       function runIntro() { page.shown++; return { stop: function () {} }; }
+       ${source}
+       maybeIntro();
+       return function () { destroyed = true; teardown.forEach(function (f) { f(); }); };`,
+    );
+    page.destroy = run(page, localStorage, introSeen, markIntroSeen);
+    return page;
+  }
+
+  it("does not come back when the widget was taken down before an answer", () => {
+    const s = memoryStorage();
+    const first = mount(s);
+    assert.equal(first.shown, 1);
+    first.destroy();
+    const second = mount(s);
+    assert.equal(second.shown, 0);
+    assert.deepEqual(second.told, ["skipped"]);
+  });
+
+  it("is still to come when the page's own dialog kept it off screen", () => {
+    const s = memoryStorage();
+    mount(s, true).destroy();
+    assert.equal(mount(s).shown, 1);
+  });
+});
+
 describe("placeIntro", () => {
   const launcher = { left: 1200, top: 720, right: 1248, bottom: 768, width: 48, height: 48 };
 
