@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**The chat's intro comes once.** It counts as seen as soon as it is on screen.
+Before, only Skip, Escape, the launcher or the last card counted, so somebody
+who reloaded or went on to another page met it again, and an app that takes the
+widget down on some pages showed it over and over.
+
 **Updates for somebody the app did not name.** The chat now remembers people by
 the sign-in of an app built with Avokaido, or by the browser alone (like an
 anonymous cart). It hands the widget a count-only news ticket,
