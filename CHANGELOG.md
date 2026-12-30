@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**The console's develop studio can ask for the page copy.** Avokaido's console
+shows an app in a frame beside its Develop chat. The widget on that page now
+answers the window around it, when that window is at the widget's own origin
+(`data-origin`, by default where the script was loaded from):
+
+- `avokaido:studio` is answered at once with
+  `{ type: "avokaido:studio", pageCopy, path }`: a widget is here, whether it
+  gives copies, and the page's path.
+- `avokaido:copy { id, path? }` is answered as it is for the box
+  (`{ type: "avokaido:copy", id, copy }` or `{ …, error }`).
+
+Nothing else is taken from that window, every other window is still ignored,
+and `data-page-copy="off"` answers `off` here as well.
+
 **The chat's intro comes once.** It counts as seen as soon as it is on screen.
 Before, only Skip, Escape, the launcher or the last card counted, so somebody
 who reloaded or went on to another page met it again, and an app that takes the

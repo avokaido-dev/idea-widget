@@ -8409,6 +8409,12 @@ function createIdeaWidget(options) {
    */
   function onMessage(event) {
     if (event.origin !== origin) return;
+    // Avokaido itself, showing this page in its develop studio: see
+    // [onStudioMessage]. Nothing else is taken from it.
+    if (window.parent !== window && event.source === window.parent) {
+      onStudioMessage(event.data);
+      return;
+    }
     if (!frame || event.source !== frame.contentWindow) return;
     var type = event.data && event.data.type;
     if (type === "avokaido:ready") {
@@ -8535,27 +8541,68 @@ function createIdeaWidget(options) {
    *
    * ASKED FOR, NEVER OFFERED: the chat asks only once somebody has said they
    * want to see their change on the page, and this page answers only the
-   * frame it opened (`onMessage` checks both). Taken now rather than at open,
+   * frame it opened (`onMessage` checks both), or Avokaido's develop studio
+   * around it ([onStudioMessage], which gives [post]). Taken now rather than at open,
    * so it is the page as it is when they ask — the screen they talked about.
    */
-  function answerCopy(id, path) {
+  function answerCopy(id, path, post) {
+    post = post || postToFrame;
     if (opts.pageCopy === false) {
-      postToFrame({ type: "avokaido:copy", id: id, error: "off" });
+      post({ type: "avokaido:copy", id: id, error: "off" });
       return;
     }
     var taking = typeof path === "string" && path !== "" ? copyOtherPage(path) : copyPage();
     taking.then(
       function (copy) {
-        postToFrame({ type: "avokaido:copy", id: id, copy: copy });
+        post({ type: "avokaido:copy", id: id, copy: copy });
       },
       function (e) {
-        postToFrame({
+        post({
           type: "avokaido:copy",
           id: id,
           error: e && /^(too_big|path|timeout)$/.test(e.message) ? e.message : "failed",
         });
       },
     );
+  }
+
+  /**
+   * THE DEVELOP STUDIO. Avokaido shows an app's own page in a frame beside
+   * its chat, for the people who build the app, and its design canvas works
+   * on a copy of that page as the box's canvas does. The studio is the page
+   * around this one, so it cannot be the frame this widget opened: it is
+   * known by being the parent window AND at the widget's own origin
+   * (`onMessage` checks both), the same origin the box is served from.
+   *
+   *   avokaido:studio          → `{ type: "avokaido:studio", pageCopy, path }`,
+   *                              at once: a widget is here, whether it
+   *                              gives copies (`data-page-copy`), and the
+   *                              page's path.
+   *   avokaido:copy { id, path? } → as for the box ([answerCopy]).
+   *
+   * Asked for, never offered, as for the box; answered to that origin only.
+   */
+  function onStudioMessage(data) {
+    var type = data && data.type;
+    if (type === "avokaido:studio") {
+      postToStudio({
+        type: "avokaido:studio",
+        pageCopy: opts.pageCopy !== false,
+        // Which page of the site this is: the canvas says so, and a change is
+        // built on that page. The path only, as the box is given it.
+        path: location.pathname,
+      });
+    } else if (type === "avokaido:copy") {
+      answerCopy(data.id, data.path, postToStudio);
+    }
+  }
+
+  function postToStudio(message) {
+    try {
+      window.parent.postMessage(message, origin);
+    } catch (e) {
+      /* The studio went away while the copy was taken. */
+    }
   }
 
   /**

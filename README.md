@@ -1028,6 +1028,13 @@ your code instead:
         data-key="avk_YOUR_KEY" data-page-copy="off" defer></script>
 ```
 
+**The same copy, for your own team in Avokaido.** Avokaido's console can show
+your app in a frame beside its Develop chat, for the people who build it. When
+one of them presses Design there, the console asks the widget on the page for
+that same copy, to design on. The widget answers only the window around it,
+and only when that window is Avokaido's own console (the origin this script was
+loaded from). `data-page-copy="off"` switches this off too.
+
 **An outline of the page, only when somebody asks the box something.** To
 answer a question about the screen, or to do a step on it, the widget reads
 the page as an outline: headings, labels, buttons, links, text, and the values
