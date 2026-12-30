@@ -172,3 +172,36 @@ describe("avokaido:reload in the build", () => {
     assert.match(dist, /headers\.get\("X-Avo-Build"\)/);
   });
 });
+
+describe("the develop studio in the build", () => {
+  const dist = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../dist/v1.js"), "utf8");
+  const handler = dist.slice(dist.indexOf("function onMessage(event)"));
+  const studio = dist.slice(dist.indexOf("function onStudioMessage(data)"));
+
+  it("is heard only from the parent window at the widget's own origin", () => {
+    const origin = handler.indexOf("event.origin !== origin");
+    const parent = handler.indexOf("event.source === window.parent");
+    const taken = handler.indexOf("onStudioMessage(event.data)");
+    assert.ok(origin > 0 && parent > origin && taken > parent);
+    // A page that is not framed is its own parent: that is not a studio.
+    assert.match(handler, /window\.parent !== window && event\.source === window\.parent/);
+  });
+
+  it("returns before the box's own messages are read", () => {
+    const taken = handler.indexOf("onStudioMessage(event.data)");
+    const box = handler.indexOf("event.source !== frame.contentWindow");
+    assert.match(handler.slice(taken, box), /return;/);
+  });
+
+  it("takes two messages and nothing else", () => {
+    const body = studio.slice(0, studio.indexOf("function postToStudio"));
+    const types = [...body.matchAll(/type === "(avokaido:[a-z-]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(types, ["avokaido:studio", "avokaido:copy"]);
+  });
+
+  it("answers that origin only, and honours the copy switch", () => {
+    assert.match(dist, /window\.parent\.postMessage\(message, origin\)/);
+    const copy = dist.slice(dist.indexOf("function answerCopy(id, path, post)"));
+    assert.match(copy.slice(0, 400), /opts\.pageCopy === false[\s\S]*error: "off"/);
+  });
+});
